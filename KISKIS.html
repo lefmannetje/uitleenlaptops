@@ -149,9 +149,15 @@ function renderScan(){
   $("content").innerHTML='<section class="panel"><h2>'+(campus?"Campus "+text(campus):"Choose a campus to start")+'</h2>'+
     '<p>'+ (lending?"To lend, scan a user card, then scan laptops. To return, clear the user and scan a loaned laptop.":"Scan a laptop to return it at this campus.")+'</p>'+
     '<form id="scanForm"><label for="scan">Barcode</label><div class="row"><input class="scan" id="scan" autocomplete="off" spellcheck="false" aria-describedby="scanHelp" '+(campus?"":"disabled")+'><button type="submit" '+(campus?"":"disabled")+'>Submit barcode</button></div></form><label class="row" style="flex-direction:row"><input id="manualEntry" type="checkbox" '+(manualEntry?"checked":"")+'> Type barcode manually</label><p id="scanHelp" class="muted"></p>'+
-    (lending?'<div id="user"></div>':'')+
+    (lending?'<div id="user"></div><details id="deskRegistration"><summary>Add a user at the desk</summary><div>'+newUserForm("desk")+'</div></details>':'')+
     '</section><section class="panel"><h2>'+ (lending?"Lending and returns this session":"Laptops returned this session")+'</h2><div id="session"></div></section>';
   renderSession();
+  if(lending)bindNewUserForm("desk",person=>{
+    $("deskRegistration").open=false;
+    clearuser();user=person.id;touchuser();renderSession();
+    banner(name(person)+" added and selected. Scan a laptop.","ok");
+    focusScan();
+  });
   const updateScanHelp=()=>{$("scanHelp").textContent=manualEntry
     ? "Type or paste the full barcode, then press Enter or click Submit barcode."
     : "Scans are processed automatically. Select manual entry to type a barcode."};
@@ -190,8 +196,20 @@ function processScan(){
     if(type==="unknown"){if(page==="Lending")clearuser();throw Error("Unrecognised barcode. Scan again.");}
     if(page==="Lending" && type==="card"){
       clearuser();
-      const person=db.users.find(u=>u.barcode===code && u.active);
-      if(!person) throw Error("user card not found or inactive.");
+      const person=db.users.find(u=>u.barcode===code);
+      if(!person){
+        banner("Card not found. Add the user below to lend a laptop.","err");
+        renderSession();
+        const registration=$("deskRegistration");
+        if(registration){
+          registration.open=true;
+          if($("deskBarcode").value!==code)$("deskNewUser").reset();
+          $("deskBarcode").value=code;
+          $("deskFirst").focus();
+        }
+        return;
+      }
+      if(!person.active)throw Error("This user's card is inactive. Ask an administrator to review the account.");
       user=person.id;touchuser();banner(name(person)+" selected.","ok");
     }else{
       if(type!=="device") throw Error("Scan a laptop barcode.");
@@ -224,6 +242,41 @@ function processScan(){
     }
   }catch(err){banner(err.message,"err",err.campus);}
   renderSession();focusScan();
+}
+function newUserForm(prefix){
+  return form(prefix+"NewUser",field("First name",prefix+"First")+field("Last name",prefix+"Last")+
+    field("Email (optional)",prefix+"Email","","email")+
+    field("Card barcode",prefix+"Barcode","","text","required inputmode=numeric"),"Add user");
+}
+function addSingleUser(data,fields){
+  const first=norm(fields.first),last=norm(fields.last),email=norm(fields.email).toLowerCase();
+  const card=scanCode(fields.barcode);
+  if(!first&&!last)throw Error("Enter the user's first or last name.");
+  if(email&&!emailCode.test(email))throw Error("Enter a valid email address.");
+  if(card.type!=="card"||card.code==="000000000000")throw Error("Enter a valid 12- or 13-digit card barcode.");
+  if(data.users.some(u=>u.barcode===card.code))throw Error("This card barcode is already registered.");
+  if(email&&data.users.some(u=>u.email===email))throw Error("This email is already registered. Ask an administrator to update the existing user.");
+  const person={id:data.nextId++,first,last,email,barcode:card.code,active:true,missing:false};
+  data.users.push(person);
+  return person;
+}
+function bindNewUserForm(prefix,onAdded){
+  $(prefix+"NewUser").onsubmit=event=>{
+    event.preventDefault();
+    const fromDesk=prefix==="desk";
+    if(fromDesk?page!=="Lending":(page!=="Admin"||$("role").value!=="Administrator"))return;
+    if(fromDesk&&!campus){banner("Choose a campus at the top of the page first.","err");return;}
+    const value=suffix=>$(prefix+suffix).value;
+    let person;
+    try{
+      commit("Add user","Manual registration",data=>{
+        if(fromDesk&&!data.locations.some(location=>location.code===campus&&location.active))throw Error("Choose an active campus first.");
+        person=addSingleUser(data,{first:value("First"),last:value("Last"),email:value("Email"),barcode:value("Barcode")});
+      });
+    }catch(err){banner(err.message,"err");return;}
+    event.currentTarget.reset();
+    onAdded(person);
+  };
 }
 function field(label,id,value="",type="text",extra=""){
   return '<label>'+label+'<input id="'+id+'" name="'+id+'" type="'+type+'" value="'+text(value)+'" '+extra+'></label>';
@@ -433,6 +486,7 @@ function renderAdmin(){
       form("importDevices",'<label>CSV file<input id="deviceCsvFile" type="file" accept=".csv,text/csv" required></label>',"Import laptops")+
       '<p><button id="sampleDeviceCsv">Download laptop CSV template</button></p></div></details></section>')+
     adminSection("users",
+      '<details data-admin="addOneUser" '+(adminPanels.has("addOneUser")?"open":"")+'><summary>Add one user</summary><div>'+newUserForm("admin")+'</div></details>'+
       '<p>Import a UTF-8, semicolon-separated user list with columns Email, Voornaam, Naam, Barcode. A header is optional for four columns. A roster with a fifth EmployeeID column needs its header. EmployeeID is ignored. Incomplete rows are imported with warnings. Import only a full roster when reviewing missing users.</p>'+
       form("importUsers",'<label>CSV file<input id="csvFile" type="file" accept=".csv,text/csv" required></label>',"Import CSV")+
       '<p><button id="sampleCsv">Download user CSV template</button> <button id="exportUsers">Export users CSV</button></p>'+
@@ -564,6 +618,7 @@ function renderAdmin(){
     }catch(err){banner(err.message,"err",err.campus);}
   };
   $("sampleCsv").onclick=()=>download("kiskis-users-template.csv",["Email","Voornaam","Naam","Barcode"],[]);
+  bindNewUserForm("admin",person=>{render();banner(name(person)+" added.","ok");});
   $("exportUsers").onclick=()=>download("kiskis-users.csv",userHeaders,userRows());
   function fillPicker(formId,selectId,records,label){
     const select=$(selectId), selected=select.value;
