@@ -1,0 +1,490 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AHS Laptop lending demo</title>
+<style>
+:root{font:16px system-ui,sans-serif;color:#192431;background:#f4f6f8;--line:#d9e0e7;--blue:#154f82}
+*{box-sizing:border-box}body{margin:0}header{background:white;border-bottom:1px solid var(--line)}
+.wrap{max-width:1120px;margin:auto;padding:20px 26px}.top,.row,nav,.filters{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.top{justify-content:space-between}.brand{font-size:1.45rem;font-weight:800;letter-spacing:.05em}.muted,small{color:#4f6072}.campus{font-size:1.1rem;font-weight:750}
+nav{margin-top:16px}button,input,select{font:inherit;border:1px solid #aab8c7;border-radius:6px;padding:8px 11px;background:white;color:inherit}button{cursor:pointer}button[aria-current],button.primary{background:var(--blue);color:white;border-color:var(--blue)}
+:focus-visible{outline:3px solid #2378c0;outline-offset:2px}h1{font-size:1.65rem;margin:0 0 16px}h2{font-size:1.1rem;margin:0 0 12px}h3{font-size:1rem}
+.panel{background:white;border:1px solid var(--line);border-radius:9px;padding:18px;margin-bottom:15px}.scan{font-size:1.35rem;width:min(100%,420px);margin:8px 0}.notice{padding:11px;border-radius:6px;background:#edf2f7;margin:12px 0;white-space:pre-wrap}.ok{color:#125c37;background:#e4f5ea}.err{color:#912323;background:#ffebeb}
+.grid,.metrics{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}.metric{padding:14px;background:white;border:1px solid var(--line);border-radius:7px}.metric strong{display:block;font-size:1.5rem}.metrics{margin-bottom:16px}
+label{display:inline-flex;flex-direction:column;gap:4px;font-size:.9rem}label input,label select{min-width:0;max-width:100%}form.row{align-items:end;margin:8px 0 12px}table{width:100%;border-collapse:collapse;text-align:left;font-size:.92rem}td,th{padding:9px;border-bottom:1px solid var(--line);vertical-align:top}th{background:#f1f4f7}.scroll{overflow:auto}details{margin-bottom:10px}summary{cursor:pointer;font-weight:650}summary+div{margin-top:14px}li{margin:5px 0}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+<div class="top"><div><span class="brand">Artevelde Hogeschool</span> <span class="muted">Laptop lending · local demo</span></div>
+<div class="row"><label>Current campus <select class="campus" id="campus"></select></label><label>Demo role <select id="role"><option>Staff</option><option>Administrator</option></select></label></div></div>
+<nav id="nav" aria-label="Main navigation"></nav>
+</div></header>
+<main class="wrap" id="main"></main>
+<script>
+"use strict";
+const KEY = "kiskis-demo-v1";
+const HOUR = 3600000;
+const places = ["KNT","LEE","KAT","BPS","ZWS","SAP","SAB","WAT"];
+const conditions = ["Available","Under repair","Missing / stolen","Retired"];
+const statuses = ["Available","On loan","Overdue",...conditions.slice(1)];
+const $ = id => document.getElementById(id);
+const time = value => value ? new Date(value).toLocaleString("en-GB",{dateStyle:"short",timeStyle:"short"}) : "—";
+const text = value => String(value ?? "").replace(/[&<>"']/g,c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
+const name = user => user ? [user.first,user.last].join(" ").trim() : "—";
+const userBy = id => db.users.find(u => u.id === id);
+const deviceBy = id => db.devices.find(d => d.id === id);
+const live = (deviceId, data = db) => data.loans.find(l => l.deviceId === deviceId && !l.returned && !l.voided);
+const stateOf = d => {const loan = live(d.id);return loan ? (loan.due <= Date.now() ? "Overdue" : "On loan") : d.condition;};
+const norm = s => String(s ?? "").trim();
+const laptopCode = /^[A-Z][0-9]{3}$/;
+const cardCode = /^[0-9]{12,13}$/;
+const emailCode = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+function scanCode(value) {
+  const code = norm(value).toUpperCase();
+  if (cardCode.test(code)) return {type:"card",code:code.slice(0,12)};
+  if (laptopCode.test(code)) return {type:"device",code};
+  return {type:"unknown",code};
+}
+function seed(){
+  const now=Date.now();
+  return {nextId:100,locations:places.map(code=>({code,active:true})),settings:{idle:30,reminders:true,report:true,escalate:true},
+    users:[
+      {id:1,email:"demo@example.com",first:"Ebba",last:"Spehling",barcode:"870001010782",active:true},
+      {id:2,email:"demo2@example.com",first:"Bebba",last:"Borrower",barcode:"870000571959",active:true}],
+    devices:[
+      [11,"H900","Dell","Latitude 5440","KNT","Available"],
+      [12,"H007","Dell","Latitude 5410","KNT","Available"],
+      [13,"C319","Apple","Ipad","KNT","Available"],
+      [14,"H901","Dell","Latitude 5440","LEE","Available"],
+      [15,"H902","HP","EliteBook 840","KNT","Under repair"],
+      [16,"H903","Dell","Latitude 5440","KNT","Missing / stolen"],
+      [17,"H904","Lenovo","ThinkPad L14","KNT","Available"],
+      [18,"H905","Dell","Latitude 5440","KAT","Retired"]
+    ].map(([id,barcode,brand,model,home,condition])=>({id,barcode,brand,model,home,current:home,condition})),
+    loans:[
+      {id:21,deviceId:14,userId:2,checkout:now-2*HOUR,due:now+22*HOUR,out:"LEE",outBy:"Demo staff"},
+      {id:22,deviceId:17,userId:1,checkout:now-26*HOUR,due:now-2*HOUR,out:"KNT",outBy:"Demo staff"}],
+    audit:[]};
+}
+function encodeDatabase(data){
+  return JSON.stringify({...data,users:data.users.map(u=>[u.id,u.email,u.first,u.last,u.barcode,u.active,u.missing])});
+}
+function decodeDatabase(raw){
+  const data=JSON.parse(raw);
+  if(data) data.users=data.users.map(u=>Array.isArray(u)
+    ? {id:u[0],email:u[1],first:u[2],last:u[3],barcode:u[4],active:u[5],missing:u[6]}
+    : u);
+  return data;
+}
+let db;
+try{db=decodeDatabase(localStorage.getItem(KEY)) || seed();}catch{db=seed();}
+let page="Lending", borrower=null, session=[], idleTimer, scanTimer, overviewTimer, manualEntry=false;
+let filters={location:"local",status:"",borrower:"",brand:"",model:"",barcode:""};
+let message="", messageType="", campusShortcut="", adminPanels=new Set(["devices"]);
+let campusParam = new URLSearchParams(location.search).get("location");
+let campus = campusParam === null ? "" : norm(campusParam).toUpperCase();
+if (!db.locations.some(p=>p.code===campus && p.active)) campus="";
+const currentActor=()=> "Demo "+$("role").value.toLowerCase();
+function commit(action, detail, edit, useLatest = true){
+  let candidate;
+  try{
+    const saved = useLatest && localStorage.getItem(KEY);
+    candidate = saved ? decodeDatabase(saved) : JSON.parse(JSON.stringify(db));
+  }catch{candidate=JSON.parse(JSON.stringify(db));}
+  edit(candidate);
+  candidate.audit.unshift({action,detail,who:currentActor(),when:Date.now(),campus});
+  try{localStorage.setItem(KEY,encodeDatabase(candidate));}
+  catch{throw Error("Browser storage is unavailable. The change was not saved.");}
+  db=candidate;
+}
+function option(value,label,selected){return '<option value="'+text(value)+'"'+(value===selected?' selected':'')+'>'+text(label)+'</option>';}
+function locationOptions(selected,activeOnly=true){return db.locations.filter(p=>p.active || !activeOnly).map(p=>option(p.code,p.code+(p.active?"":" (inactive)"),selected)).join("");}
+function syncCampus(){
+  if(!db.locations.some(p=>p.active && p.code===campus)) campus="";
+  $("campus").innerHTML=option("","Choose campus",campus)+locationOptions(campus);
+}
+function banner(value,type="",shortcut=""){
+  message=value;messageType=type;campusShortcut=shortcut;
+  const el=$("message");
+  if(!el)return;
+  el.textContent=value;el.className="notice "+type;el.hidden=!value;
+  if(shortcut){
+    const button=document.createElement("button");
+    button.type="button";button.style.marginLeft="10px";button.textContent="Switch to "+shortcut;
+    button.onclick=()=>{campus=shortcut;filters.location="local";go("Lending");banner("Campus "+campus+" selected. Scan the borrower card, then the laptop.");};
+    el.append(button);
+  }
+}
+function table(headers,rows){
+  return '<div class="scroll"><table><thead><tr>'+headers.map(h=>'<th scope="col">'+text(h)+'</th>').join("")+'</tr></thead><tbody>'+
+    rows.map(row=>'<tr>'+row.map(cell=>'<td>'+text(cell)+'</td>').join("")+'</tr>').join("")+
+    '</tbody></table></div>'+(rows.length?"":'<p class="muted">No records.</p>');
+}
+function clearBorrower(){borrower=null;session=[];clearTimeout(idleTimer);}
+function touchBorrower(){
+  clearTimeout(idleTimer);
+  if(borrower) idleTimer=setTimeout(()=>{clearBorrower();if(page==="Lending"){renderSession();banner("Borrower cleared after inactivity.");focusScan();}},db.settings.idle*1000);
+}
+function focusScan(){$("scan")?.focus({preventScroll:true});}
+function go(target){
+  clearTimeout(scanTimer);clearBorrower();banner("");page=target;render();
+}
+function render(){
+  clearInterval(overviewTimer);
+  syncCampus();
+  $("nav").innerHTML=["Lending","Returns","Overview",...($("role").value==="Administrator"?["Admin"]:[])].map(p=>'<button type="button" data-page="'+p+'"'+(p===page?' aria-current="page"':'')+'>'+p+'</button>').join("");
+  $("main").innerHTML='<h1>'+page+'</h1><div id="message" role="status" hidden></div><div id="content"></div>';
+  banner(message,messageType,campusShortcut);
+  if(page==="Overview"){renderOverview();overviewTimer=setInterval(updateOverview,15000);}
+  else if(page==="Admin") renderAdmin();
+  else renderScan();
+}
+function renderScan(){
+  const lending=page==="Lending";
+  $("content").innerHTML='<section class="panel"><h2>'+(campus?"Campus "+text(campus):"Choose a campus to start")+'</h2>'+
+    '<p>'+ (lending?"To lend, scan a borrower card, then scan laptops. To return, clear the borrower and scan a loaned laptop.":"Scan a laptop to return it at this campus.")+'</p>'+
+    '<form id="scanForm"><label for="scan">Barcode</label><div class="row"><input class="scan" id="scan" autocomplete="off" spellcheck="false" aria-describedby="scanHelp" '+(campus?"":"disabled")+'><button type="submit" '+(campus?"":"disabled")+'>Submit barcode</button></div></form><label class="row" style="flex-direction:row"><input id="manualEntry" type="checkbox" '+(manualEntry?"checked":"")+'> Type barcode manually</label><p id="scanHelp" class="muted"></p>'+
+    (lending?'<div id="borrower"></div>':'')+
+    '</section><section class="panel"><h2>'+ (lending?"Lending and returns this session":"Laptops returned this session")+'</h2><div id="session"></div></section>'+
+    '<details><summary>Try with sample barcodes</summary><div>Borrower: <code>8700005719595</code> or <code>8600022086499</code><br>Laptops: <code>H900</code>, <code>H007</code>, <code>C319</code> at KNT. <code>H901</code> is already on loan from LEE.</div></details>';
+  renderSession();
+  const updateScanHelp=()=>{$("scanHelp").textContent=manualEntry
+    ? "Type or paste the full barcode, then press Enter or click Submit barcode."
+    : "Scans are processed automatically. Select manual entry to type a barcode."};
+  $("manualEntry").addEventListener("change",e=>{
+    clearTimeout(scanTimer);
+    manualEntry=e.target.checked;
+    updateScanHelp();
+    focusScan();
+  });
+  updateScanHelp();
+  $("scanForm").addEventListener("submit",e=>{e.preventDefault();processScan();});
+  $("scan").addEventListener("keydown",e=>{
+    if(!manualEntry && e.key==="Tab" && !e.shiftKey && norm(e.target.value)){e.preventDefault();processScan();}
+  });
+  $("scan").addEventListener("input",()=>{
+    clearTimeout(scanTimer);
+    if(!manualEntry && norm($("scan").value)) scanTimer=setTimeout(processScan,300);
+  });
+  focusScan();
+}
+function renderSession(){
+  const person=userBy(borrower);
+  if($("borrower")) $("borrower").innerHTML=person?
+    '<div class="row"><div><strong>'+text(name(person))+'</strong><br><small>'+text(person.email)+'</small></div><button id="clearBorrower">Clear borrower</button></div>':
+    '<p class="muted">No borrower selected</p>';
+  if($("clearBorrower")) $("clearBorrower").onclick=()=>{clearBorrower();renderSession();banner("Borrower cleared.");focusScan();};
+  $("session").innerHTML=table(["Laptop","Action","Time","Due","Campus"],session.map(r=>[r.code,r.action,time(r.at),time(r.due),r.campus]));
+}
+function processScan(){
+  clearTimeout(scanTimer);
+  const input=$("scan");
+  if(!input || !campus || !norm(input.value)) return;
+  const {type,code}=scanCode(input.value);
+  input.value="";
+  try{
+    if(type==="unknown"){if(page==="Lending")clearBorrower();throw Error("Unrecognised barcode. Scan again.");}
+    if(page==="Lending" && type==="card"){
+      clearBorrower();
+      const person=db.users.find(u=>u.barcode===code && u.active);
+      if(!person) throw Error("Borrower card not found or inactive.");
+      borrower=person.id;touchBorrower();banner(name(person)+" selected.","ok");
+    }else{
+      if(type!=="device") throw Error("Scan a laptop barcode.");
+      const checkout=page==="Lending" && Boolean(borrower);
+      const at=Date.now(),due=at+24*HOUR;
+      if(page==="Lending") touchBorrower();
+      commit(checkout?"Checkout":"Return",code,data=>{
+        if(!data.locations.some(l=>l.code===campus && l.active)) throw Error("Select an active campus.");
+        const device=data.devices.find(d=>d.barcode===code);
+        if(!device) throw Error("Unknown laptop "+code+".");
+        const loan=live(device.id,data);
+        if(checkout){
+          if(!data.users.some(u=>u.id===borrower && u.active)){clearBorrower();throw Error("Select an active borrower.");}
+          if(loan) throw Error(code+" is already on loan. To return it, clear the borrower and scan again.");
+          if(device.condition!=="Available") throw Error(code+" is "+device.condition.toLowerCase()+".");
+          if(device.current!==campus){
+            const error=Error("Checkout blocked. "+code+" is registered at "+device.current+" and this desk is set to "+campus+".");
+            if(data.locations.some(l=>l.code===device.current&&l.active))error.campus=device.current;
+            throw error;
+          }
+          data.loans.unshift({id:data.nextId++,userId:borrower,deviceId:device.id,checkout:at,due,out:campus,outBy:currentActor()});
+        }else{
+          if(!loan && page==="Lending") throw Error(code+" has no active loan. Scan a borrower card first to lend it.");
+          if(!loan) throw Error("No return recorded. "+code+" has no active loan. Its current campus is "+device.current+".");
+          Object.assign(loan,{returned:at,in:campus,inBy:currentActor()});device.current=campus;
+        }
+      });
+      session.unshift({code,at,due:checkout?due:null,campus,action:checkout?"Lent":"Returned"});
+      banner(checkout?code+" lent to "+name(userBy(borrower))+". Due "+time(due)+".":code+" returned at "+campus+".","ok");
+    }
+  }catch(err){banner(err.message,"err",err.campus);}
+  renderSession();focusScan();
+}
+function field(label,id,value="",type="text",extra=""){
+  return '<label>'+label+'<input id="'+id+'" name="'+id+'" type="'+type+'" value="'+text(value)+'" '+extra+'></label>';
+}
+function picker(label,id,options){return '<label>'+label+'<select id="'+id+'" name="'+id+'">'+options+'</select></label>';}
+function historyRows(loans){return loans.map(l=>[l.id,deviceBy(l.deviceId)?.barcode,name(userBy(l.userId)),time(l.checkout),time(l.due),time(l.returned),l.out,l.in||"—",l.outBy,l.inBy||"—",l.voided?"Voided":l.returned?"Returned":l.due<=Date.now()?"Overdue":"On loan"]);}
+const historyHeaders=["Loan","Laptop","Borrower","Checkout","Due","Returned","From","To","Checked out by","Returned by","Status"];
+function renderOverview(){
+  $("content").innerHTML='<div id="metrics" class="metrics"></div><section class="panel"><h2>Inventory</h2><div class="filters">'+
+    picker("Location","fLocation",option("local","Current campus",filters.location)+option("all","All locations",filters.location)+locationOptions(filters.location,false))+
+    picker("Status","fStatus",option("","All statuses",filters.status)+statuses.map(s=>option(s,s,filters.status)).join(""))+
+    field("Borrower","fBorrower",filters.borrower)+field("Brand","fBrand",filters.brand)+field("Model","fModel",filters.model)+field("Barcode","fBarcode",filters.barcode)+
+    '</div><p><button id="showAllInventory">Show all campuses</button> <button id="exportInventory">Export filtered inventory CSV</button></p><div id="inventory"></div></section>'+
+    '<section class="panel"><h2>Lending history</h2><p class="muted">Use the Borrower or Barcode filter above to find a history. Location matches either end of a loan.</p><p><button id="exportHistory">Export filtered history CSV</button></p><div id="history"></div></section>';
+  for(const key of Object.keys(filters)){
+    const el=$("f"+key[0].toUpperCase()+key.slice(1));
+    el.addEventListener("input",()=>{filters[key]=el.value;updateOverview();});
+  }
+  $("showAllInventory").onclick=()=>{filters.location="all";$("fLocation").value="all";updateOverview();};
+  $("exportInventory").onclick=()=>download("kiskis-inventory.csv",inventoryHeaders,inventoryRows());
+  $("exportHistory").onclick=()=>download("kiskis-history.csv",historyHeaders,historyRows(filteredHistory()));
+  updateOverview();
+}
+const contains=(value,query)=>norm(value).toLowerCase().includes(norm(query).toLowerCase());
+const personMatches=id=>{const u=userBy(id);return contains(name(u)+" "+(u?.email||"")+" "+(u?.barcode||""),filters.borrower);};
+const inScope=code=>filters.location==="all" || code===(filters.location==="local"?campus:filters.location);
+const deviceMatches=d=>d && contains(d.barcode,filters.barcode) && contains(d.brand,filters.brand) && contains(d.model,filters.model);
+const inventoryHeaders=["Barcode","Brand","Model","Home","Current","Status","Current borrower","Due"];
+function inventoryRows(){return db.devices.filter(d=>inScope(d.current)&&deviceMatches(d)&&(!filters.status||stateOf(d)===filters.status)&&(!norm(filters.borrower)||(live(d.id)&&personMatches(live(d.id).userId))))
+  .map(d=>{const l=live(d.id);return [d.barcode,d.brand,d.model,d.home,d.current,stateOf(d),name(userBy(l?.userId)),time(l?.due)];});}
+function filteredHistory(){return db.loans.filter(l=>(inScope(l.out)||inScope(l.in))&&deviceMatches(deviceBy(l.deviceId))&&personMatches(l.userId));}
+function updateOverview(){
+  if(!$("metrics"))return;
+  const scoped=db.devices.filter(d=>inScope(d.current));
+  $("metrics").innerHTML=[["Total devices",scoped.length],...statuses.map(s=>[s,scoped.filter(d=>s==="On loan"?Boolean(live(d.id)):stateOf(d)===s).length])]
+    .map(([label,count])=>'<div class="metric"><strong>'+count+'</strong>'+text(label)+'</div>').join("");
+  $("inventory").innerHTML=table(inventoryHeaders,inventoryRows());
+  $("history").innerHTML=table(historyHeaders,historyRows(filteredHistory()));
+}
+function download(filename,headers,rows){
+  const quote=value=>{let v=String(value??"");if(/^[\s]*[=+\-@]/.test(v)||/^[\t\r\n]/.test(v))v="'"+v;return '"'+v.replace(/"/g,'""')+'"';};
+  const blob=new Blob(["\ufeff"+[headers,...rows].map(row=>row.map(quote).join(";")).join("\r\n")],{type:"text/csv;charset=utf-8"});
+  const url=URL.createObjectURL(blob);
+  const link=document.createElement("a");link.href=url;link.download=filename;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+function parseCsv(source){
+  const input=source.replace(/^\uFEFF/,"");
+  const rows=[];
+  let row=[],field="",quoted=false,closed=false;
+  function pushField(){row.push(field);field="";closed=false;}
+  function pushRow(){pushField();if(row.some(v=>v.trim()))rows.push(row);row=[];}
+  for(let i=0;i<input.length;i++){
+    const c=input[i];
+    if(quoted){
+      if(c!=='"') field+=c;
+      else if(input[i+1]==='"'){field+='"';i++;}
+      else{quoted=false;closed=true;}
+    }else if(c===";")pushField();
+    else if(c==="\n"||c==="\r"){if(c==="\r"&&input[i+1]==="\n")i++;pushRow();}
+    else if(c==='"' && field==="" && !closed)quoted=true;
+    else if(closed||c==='"')throw Error("Invalid CSV quoting near record "+(rows.length+1)+".");
+    else field+=c;
+  }
+  if(quoted)throw Error("The CSV has an unclosed quote.");
+  pushRow();return rows;
+}
+function applyImport(source,data){
+  let rows=parseCsv(source);
+  const headerText=rows[0]?.map(v=>norm(v).toLowerCase()).join(";");
+  const hasEmployeeId=headerText==="email;voornaam;naam;barcode;employeeid";
+  const header=hasEmployeeId || headerText==="email;voornaam;naam;barcode";
+  if(header) rows=rows.slice(1);
+  if(!rows.length)throw Error("No borrower records found.");
+  const records=rows.map((row,i)=>({email:norm(row[0]).toLowerCase(),first:norm(row[1]),last:norm(row[2]),barcode:norm(row[3]),length:row.length,n:i+(header?2:1)}));
+  const seen=new Set(records.map(r=>r.email)), emails=new Map(), barcodes=new Map();
+  for(const r of records){emails.set(r.email,(emails.get(r.email)||0)+1);barcodes.set(r.barcode,(barcodes.get(r.barcode)||0)+1);}
+  const usersByEmail=new Map(data.users.map(user=>[user.email,user]));
+  const usersByBarcode=new Map(data.users.map(user=>[user.barcode,user]));
+  let created=0,updated=0,missing=0;const invalid=[];
+  for(const {email,first,last,barcode,length,n} of records){
+    let reason="";
+    if(length!==(hasEmployeeId?5:4)||!emailCode.test(email)||!first||!last||!/^[0-9]{12}$/.test(barcode))reason="invalid email, name, barcode or field count";
+    else if(emails.get(email)>1)reason="duplicate email in file";
+    else if(barcodes.get(barcode)>1||(usersByBarcode.has(barcode)&&usersByBarcode.get(barcode).email!==email))reason="duplicate barcode";
+    if(reason){invalid.push("Record "+n+": "+reason);continue;}
+    const existing=usersByEmail.get(email);
+    if(existing){Object.assign(existing,{first,last,barcode,missing:false});updated++;}
+    else{data.users.push({id:data.nextId++,email,first,last,barcode,active:true,missing:false});created++;}
+  }
+  if(!invalid.length){
+    for(const user of data.users){user.missing=!seen.has(user.email);if(user.missing)missing++;}
+  }
+  return ["Created "+created+" · Updated "+updated+" · Rejected "+invalid.length+
+    (invalid.length?" · Missing-user review skipped for this import.":" · Flagged for review "+missing),...invalid].join("\n");
+}
+const adminSections={devices:"Devices",users:"Borrowers and CSV import",locations:"Campuses",loans:"Loan history and corrections",settings:"Settings and reports",audit:"Audit log"};
+function form(id,fields,action){return '<form class="row" id="'+id+'">'+fields+'<button class="primary">'+action+'</button></form>';}
+function adminSection(key,body){return '<details class="panel" data-admin="'+key+'" '+(adminPanels.has(key)?"open":"")+'><summary>'+adminSections[key]+'</summary><div>'+body+'</div></details>';}
+function renderAdmin(){
+  const d0=db.devices[0],u0=db.users[0],l0=db.locations[0],loan0=db.loans[0];
+  $("content").innerHTML=
+    adminSection("devices",
+      '<h2>Add a laptop</h2>'+form("addDevice",field("Barcode","newBarcode","","text","required")+field("Brand","newBrand","","text","required")+field("Model","newModel","","text","required")+picker("Home campus","newHome",locationOptions(campus)),"Add laptop")+
+      '<h2>Edit or transfer a laptop</h2>'+form("editDevice",picker("Laptop","editDeviceId",db.devices.map(d=>option(String(d.id),d.barcode)).join(""))+
+      field("Barcode","editBarcode",d0?.barcode,"text","required")+field("Brand","editBrand",d0?.brand,"text","required")+field("Model","editModel",d0?.model,"text","required")+
+      picker("Current campus","editCampus",locationOptions(d0?.current,false))+picker("Condition","editCondition",conditions.map(c=>option(c,c,d0?.condition)).join("")),"Save laptop")+
+      table(inventoryHeaders,db.devices.map(d=>{const l=live(d.id);return [d.barcode,d.brand,d.model,d.home,d.current,stateOf(d),name(userBy(l?.userId)),time(l?.due)];})))+
+    adminSection("users",
+      '<p>Import a UTF-8, semicolon-separated borrower list with columns Email, Voornaam, Naam, Barcode. A header is optional for four columns. A roster with a fifth EmployeeID column needs its header. EmployeeID is ignored. Import only a full sample roster when reviewing missing users.</p>'+
+      form("importUsers",'<label>CSV file<input id="csvFile" type="file" accept=".csv,text/csv" required></label>',"Import CSV")+
+      '<p><button id="sampleCsv">Download sample CSV</button> <button id="exportUsers">Export borrowers CSV</button></p>'+
+      '<h2>Edit borrower</h2>'+form("editUser",picker("Borrower","editUserId",db.users.map(u=>option(String(u.id),name(u))).join(""))+
+      field("Email","editEmail",u0?.email,"email","required")+field("First name","editFirst",u0?.first,"text","required")+
+      field("Last name","editLast",u0?.last,"text","required")+field("Card barcode","editCard",u0?.barcode,"text","required")+
+      picker("Access","editActive",option("yes","Active",u0?.active?"yes":"no")+option("no","Inactive",u0?.active?"yes":"no")),"Save borrower")+
+      field("Search borrowers","searchUsers")+'<div id="userRows"></div>')+
+    adminSection("locations",
+      form("addCampus",field("New campus code","newCampus","","text","required maxlength=16"),"Add campus")+
+      form("editLocation",picker("Campus","campusId",locationOptions(l0?.code,false))+picker("Status","campusActive",option("yes","Active",l0?.active?"yes":"no")+option("no","Inactive",l0?.active?"yes":"no")),"Save campus")+
+      table(["Campus","Active"],db.locations.map(l=>[l.code,l.active?"Yes":"No"])))+
+    adminSection("loans",
+      form("editLoan",picker("Loan","loanId",db.loans.map(l=>option(String(l.id),"#"+l.id+" · "+deviceBy(l.deviceId)?.barcode+" · "+name(userBy(l.userId)))).join(""))+
+      picker("Action","loanAction",option("extend","Extend deadline")+option("correct","Correct borrower")+option("void","Void checkout"))+
+      field("Additional hours","extraHours",24,"number","min=1 max=720 step=1")+
+      picker("Correct borrower","correctBorrower",db.users.map(u=>option(String(u.id),name(u),String(loan0?.userId))).join(""))+
+      field("Reason","loanReason","","text","required"),"Apply correction")+
+      '<p class="muted">Voiding keeps the original row in history. Only active loans can be voided or extended.</p>'+
+      table(historyHeaders,historyRows(db.loans)))+
+    adminSection("settings",
+      '<p class="muted">Reminders, overdue reports, and missing-device escalations are manual previews in this local demo.</p>'+
+      form("saveSettings",field("Clear borrower after seconds","idle",db.settings.idle,"number","required min=10 max=3600 step=1")+
+      ["reminders","report","escalate"].map((key,i)=>picker(["Overdue reminders","Daily overdue report","Missing-device escalation"][i],key,
+      option("yes","Enabled",db.settings[key]?"yes":"no")+option("no","Disabled",db.settings[key]?"yes":"no"))).join(""),"Save settings")+
+      '<div class="row"><button data-report="reminders">Preview reminders</button><button data-report="report">Preview daily report</button><button data-report="escalate">Preview missing-device escalation</button></div><div id="reportRows"></div>'+
+      '<p><button id="resetDemo">Reset demo data</button></p>')+
+    adminSection("audit",'<p><button id="exportAudit">Export audit CSV</button></p>'+table(auditHeaders,auditRows()));
+  document.querySelectorAll("[data-admin]").forEach(panel=>panel.ontoggle=()=>panel.open?adminPanels.add(panel.dataset.admin):adminPanels.delete(panel.dataset.admin));
+  const read=id=>norm($(id).value);
+  const bind=(id,act,detail,edit,success)=>{$(id).onsubmit=e=>{
+    e.preventDefault();
+    if($("role").value!=="Administrator")return;
+    try{commit(act,detail(),edit);render();banner(typeof success==="function"?success() : success,"ok");}catch(err){banner(err.message,"err",err.campus);}
+  };};
+  $("editDeviceId").onchange=()=>{
+    const d=deviceBy(Number(read("editDeviceId")));
+    for(const [id,value] of Object.entries({editBarcode:d.barcode,editBrand:d.brand,editModel:d.model,editCampus:d.current,editCondition:d.condition})) $(id).value=value;
+  };
+  $("editUserId").onchange=()=>{
+    const u=userBy(Number(read("editUserId")));
+    for(const [id,value] of Object.entries({editEmail:u.email,editFirst:u.first,editLast:u.last,editCard:u.barcode,editActive:u.active?"yes":"no"})) $(id).value=value;
+  };
+  $("campusId").onchange=()=>$("campusActive").value=db.locations.find(l=>l.code===read("campusId")).active?"yes":"no";
+  $("loanId").onchange=()=>$("correctBorrower").value=String(db.loans.find(l=>l.id===Number(read("loanId")))?.userId || "");
+  let addedDeviceMessage;
+  bind("addDevice","Add laptop",()=>read("newBarcode"),data=>{
+    const barcode=read("newBarcode").toUpperCase(),home=read("newHome"),brand=read("newBrand"),model=read("newModel");
+    if(!laptopCode.test(barcode)||data.devices.some(d=>d.barcode===barcode))throw Error("Enter a unique laptop barcode such as H900.");
+    if(!brand||!model||!data.locations.some(l=>l.code===home&&l.active))throw Error("Enter a brand, model and active campus.");
+    data.devices.push({id:data.nextId++,barcode,brand,model,home,current:home,condition:"Available"});
+    addedDeviceMessage=barcode+" added at "+home+". Find it in Overview by selecting "+home+" or Show all campuses.";
+  },()=>addedDeviceMessage);
+  bind("editDevice","Edit laptop",()=>deviceBy(Number(read("editDeviceId"))).barcode+" → "+read("editBarcode").toUpperCase()+" · "+read("editCampus")+" · "+read("editCondition"),data=>{
+    const d=data.devices.find(d=>d.id===Number(read("editDeviceId"))),barcode=read("editBarcode").toUpperCase();
+    const current=read("editCampus"),condition=read("editCondition"),brand=read("editBrand"),model=read("editModel");
+    if(!d||!laptopCode.test(barcode)||data.devices.some(other=>other.id!==d.id&&other.barcode===barcode))throw Error("Enter a unique laptop barcode.");
+    if(!brand||!model)throw Error("Enter a brand and model.");
+    if(current!==d.current&&!data.locations.some(l=>l.code===current&&l.active))throw Error("Transfer to an active campus.");
+    if(live(d.id,data)&&(current!==d.current||condition!==d.condition))throw Error("Return or resolve the active loan before transferring the laptop or changing its condition.");
+    Object.assign(d,{barcode,brand,model,current,condition});
+  },"Laptop saved.");
+  bind("editUser","Edit borrower",()=>"Borrower #"+read("editUserId")+" · "+read("editActive"),data=>{
+    const u=data.users.find(u=>u.id===Number(read("editUserId"))),email=read("editEmail").toLowerCase(),barcode=read("editCard");
+    const first=read("editFirst"),last=read("editLast");
+    if(!u||!emailCode.test(email)||!first||!last||!/^[0-9]{12}$/.test(barcode))throw Error("Enter a valid email, name and 12-digit card barcode.");
+    if(data.users.some(other=>other.id!==u.id&&(other.barcode===barcode||other.email===email)))throw Error("Email or barcode already exists.");
+    Object.assign(u,{email,first,last,barcode,active:read("editActive")==="yes"});
+  },"Borrower saved.");
+  bind("addCampus","Add campus",()=>read("newCampus").toUpperCase(),data=>{
+    const code=read("newCampus").toUpperCase();
+    if(!/^[A-Z0-9-]{2,16}$/.test(code)||data.locations.some(l=>l.code===code))throw Error("Enter a unique campus code of 2–16 letters, digits or hyphens.");
+    data.locations.push({code,active:true});
+  },"Campus added.");
+  bind("editLocation","Edit campus",()=>read("campusId")+" · "+read("campusActive"),data=>{
+    data.locations.find(l=>l.code===read("campusId")).active=read("campusActive")==="yes";
+  },"Campus saved.");
+  bind("editLoan","Correct loan",()=>"#"+read("loanId")+" · "+read("loanAction")+" · "+read("loanReason"),data=>{
+    if(!read("loanReason"))throw Error("Enter a correction reason.");
+    const loan=data.loans.find(l=>l.id===Number(read("loanId"))),action=read("loanAction");
+    if(!loan||loan.voided)throw Error("Select a valid loan.");
+    if(loan.returned&&action!=="correct")throw Error("Only active loans can be extended or voided.");
+    if(action==="extend"){
+      const hours=Number(read("extraHours"));
+      if(!Number.isInteger(hours)||hours<1||hours>720)throw Error("Enter 1–720 additional hours.");
+      loan.due+=hours*HOUR;
+    }
+    if(action==="correct"){
+      const userId=Number(read("correctBorrower"));
+      if(!data.users.some(u=>u.id===userId))throw Error("Choose a borrower.");
+      data.audit.unshift({action:"Borrower correction",detail:"Loan #"+loan.id+" · borrower #"+loan.userId+" → #"+userId,who:currentActor(),when:Date.now(),campus});
+      loan.userId=userId;
+    }
+    if(action==="void")loan.voided=Date.now();
+  },"Loan correction saved.");
+  bind("saveSettings","Save settings",()=>"Inactivity and report preferences",data=>{
+    data.settings={idle:Number(read("idle")),reminders:read("reminders")==="yes",report:read("report")==="yes",escalate:read("escalate")==="yes"};
+  },"Settings saved.");
+  $("importUsers").onsubmit=async e=>{
+    e.preventDefault();
+    const file=$("csvFile").files[0];
+    if(!file)return;
+    try{
+      const source=new TextDecoder("utf-8",{fatal:true}).decode(await file.arrayBuffer());
+      if(page!=="Admin"||$("role").value!=="Administrator")return;
+      let result;
+      commit("Import borrowers",file.name,data=>{result=applyImport(source,data);});
+      render();banner(result,result.includes("\n")?"err":"ok");
+    }catch(err){banner(err.message,"err",err.campus);}
+  };
+  $("sampleCsv").onclick=()=>download("kiskis-sample-users.csv",["Email","Voornaam","Naam","Barcode"],[
+    ["stephane@example.com","Stéphane","Devoet","860002208649"],["ebba@example.com","Ebba","Spehling","870001010782"],
+    ["demo@example.com","Demo","Borrower","870000571959"],["alice@example.com","Alice","Van Lier","012345678901"]]);
+  $("exportUsers").onclick=()=>download("kiskis-users.csv",userHeaders,userRows());
+  $("searchUsers").oninput=()=>{$("userRows").innerHTML=userPreview(read("searchUsers"));};
+  $("userRows").innerHTML=userPreview();
+  $("exportAudit").onclick=()=>download("kiskis-audit.csv",auditHeaders,auditRows());
+  $("resetDemo").onclick=()=>{
+    if(!confirm("Reset all local demo records to the original samples?"))return;
+    try{localStorage.removeItem(KEY);db=seed();clearBorrower();render();banner("Demo data reset.","ok");}
+    catch{banner("Browser storage could not be reset.","err");}
+  };
+  document.querySelectorAll("[data-report]").forEach(button=>button.onclick=()=>previewReport(button.dataset.report));
+}
+const userHeaders=["ID","Name","Email","Barcode","Active","Import review"];
+function userRows(query=""){return db.users.filter(u=>contains(name(u)+" "+u.email+" "+u.barcode,query)).map(u=>[u.id,name(u),u.email,u.barcode,u.active?"Yes":"No",u.missing?"Missing from import":"—"]);}
+function userPreview(query=""){
+  const rows=userRows(query);
+  return (rows.length>100?'<p class="muted">Showing 100 of '+rows.length+' matching borrowers. Search to narrow the list.</p>':"")+table(userHeaders,rows.slice(0,100));
+}
+const auditHeaders=["Time","Action","Employee","Campus","Details"];
+function auditRows(){return db.audit.map(a=>[time(a.when),a.action,a.who,a.campus||"—",a.detail]);}
+function previewReport(kind){
+  if(!db.settings[kind]){$("reportRows").textContent="This preview is disabled in settings.";return;}
+  const overdue=db.loans.filter(l=>!l.returned&&!l.voided&&l.due<=Date.now());
+  if(kind==="reminders")$("reportRows").innerHTML=table(["To","Laptop","Due","Preview"],overdue.map(l=>[
+    userBy(l.userId)?.email,deviceBy(l.deviceId)?.barcode,time(l.due),"Please return your overdue KISKIS laptop."]));
+  if(kind==="report")$("reportRows").innerHTML=table(historyHeaders,historyRows(overdue));
+  if(kind==="escalate")$("reportRows").innerHTML=table(["Barcode","Last campus","Preview"],db.devices.filter(d=>d.condition==="Missing / stolen").map(d=>[d.barcode,d.current,"Notify the campus administrator."]));
+}
+$("nav").onclick=e=>{const target=e.target.closest("[data-page]");if(target)go(target.dataset.page);};
+$("campus").onchange=()=>{campus=$("campus").value;filters.location="local";go(page);};
+$("role").onchange=()=>go(page==="Admin"&&$("role").value!=="Administrator"?"Lending":page);
+window.addEventListener("storage",event=>{
+  if(event.key!==KEY)return;
+  try{db=event.newValue?decodeDatabase(event.newValue):seed();go(page);}catch{}
+});
+render();
+</script>
+</body>
+</html>
+
+
+
+
+
+
+
