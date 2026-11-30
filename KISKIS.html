@@ -58,7 +58,7 @@ function createEmptyDatabase(){
   return {
     nextId:1,
     locations:places.map(code=>({code,active:true})),
-    settings:{idle:120,reminders:true,report:true,escalate:true},
+    settings:{idle:10,reminders:true,report:true,escalate:true},
     users:[],
     devices:[],
     loans:[],
@@ -747,17 +747,3 @@ render();
 </script>
 </body>
 </html>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
