@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>AHS Laptop Lending v1</title>
+<script src="https://cdn.jsdelivr.net/npm/@azure/msal-browser@3.17.0/lib/msal-browser.min.js"></script>
 <style>
 :root{font:16px system-ui,sans-serif;color:#192431;background:#f4f6f8;--line:#d9e0e7;--blue:#154f82}
 *{box-sizing:border-box}body{margin:0}header{background:white;border-bottom:1px solid var(--line)}
@@ -24,7 +25,7 @@ label{display:inline-flex;flex-direction:column;gap:4px;font-size:.9rem}label in
 </head>
 <body>
 <header><div class="wrap">
-<div class="top"><div><span class="brand">Artevelde Hogeschool</span> <span class="muted">Laptop lending v1 · local</span></div>
+<div class="top"><div><span class="brand">Artevelde Hogeschool</span> <span class="muted">Laptop lending v1 · local</span> <span class="muted" id="meName" style="margin-left:12px">Signing in…</span></div>
 <div class="row"><label>Current campus <select class="campus" id="campus"></select></label><label>Local role <select id="role"><option>Staff</option><option>Administrator</option></select></label></div></div>
 <nav id="nav" aria-label="Main navigation"></nav>
 </div></header>
@@ -799,6 +800,43 @@ window.addEventListener("storage",event=>{
   try{db=event.newValue?decodeDatabase(event.newValue):createEmptyDatabase();if(!userBy(selectedUserId))selectedUserId=null;go(page);}catch{}
 });
 render();
+</script>
+<script>
+/* ---- Silent SSO (Entra ID) ---- */
+(async () => {
+  const el = document.getElementById("meName");
+  try {
+    const pca = new msal.PublicClientApplication({
+      auth: {
+        clientId: "3bf52962-2e89-404d-849f-90753591c9ac",
+        authority: "https://login.microsoftonline.com/b6e080ea-adb9-4c79-9303-6dcf826fb854",
+        redirectUri: "https://lefmannetje.github.io/uitleenlaptops/KISKIS.html"
+      },
+      cache: { cacheLocation: "sessionStorage" }
+    });
+    await pca.initialize();
+    const resp = await pca.handleRedirectPromise();
+    let account = resp?.account || pca.getAllAccounts()[0] || null;
+    if (!account) {
+      // No cached account — kick off a silent redirect sign-in.
+      // The user is already signed into Windows/Edge with Entra, so this
+      // usually bounces back with no prompt.
+      await pca.loginRedirect({ scopes: ["User.Read"], prompt: "none" });
+      return;
+    }
+    pca.setActiveAccount(account);
+    window.__kiskisUser = {
+      name: account.name,
+      email: account.username,
+      oid: account.idTokenClaims?.oid || null,
+      tid: account.tenantId
+    };
+    el.textContent = "Signed in as " + account.name;
+  } catch (e) {
+    console.error("SSO failed:", e);
+    el.textContent = "Not signed in";
+  }
+})();
 </script>
 </body>
 </html>
