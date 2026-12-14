@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>SSO test</title>
+  <script src="https://alcdn.msauth.net/browser/2.38.3/js/msal-browser.min.js"></script>
+  <style>
+    body { font-family: system-ui, sans-serif; padding: 2rem; max-width: 640px; }
+    button { padding: .6rem 1rem; font-size: 1rem; cursor: pointer; }
+    pre { background:#f4f4f4; padding:1rem; white-space:pre-wrap; }
+  </style>
+</head>
+<body>
+  <h1>UitleenSysteem — SSO test</h1>
+  <button id="signin">Sign in</button>
+  <button id="signout" style="display:none">Sign out</button>
+  <pre id="out">Not signed in.</pre>
+
+<script>
+const msalConfig = {
+  auth: {
+    clientId: "3bf52962-2e89-404d-849f-90753591c9ac",
+    authority: "https://login.microsoftonline.com/b6e080ea-adb9-4c79-9303-6dcf826fb854",
+    redirectUri: "https://lefmannetje.github.io/uitleenlaptops/sso-test.html"
+  },
+  cache: { cacheLocation: "sessionStorage" }
+};
+
+const pca = new msal.PublicClientApplication(msalConfig);
+const out = document.getElementById("out");
+const signinBtn = document.getElementById("signin");
+const signoutBtn = document.getElementById("signout");
+
+function show(account) {
+  if (!account) {
+    out.textContent = "Not signed in.";
+    signinBtn.style.display = "";
+    signoutBtn.style.display = "none";
+    return;
+  }
+  out.textContent = JSON.stringify({
+    name: account.name,
+    username: account.username,
+    tenantId: account.tenantId
+  }, null, 2);
+  signinBtn.style.display = "none";
+  signoutBtn.style.display = "";
+}
+
+(async () => {
+  await pca.initialize();
+  const resp = await pca.handleRedirectPromise();
+  const account = resp?.account || pca.getAllAccounts()[0] || null;
+  if (account) pca.setActiveAccount(account);
+  show(account);
+})();
+
+signinBtn.onclick = () => pca.loginRedirect({ scopes: ["User.Read"] });
+signoutBtn.onclick = () => pca.logoutRedirect();
+</script>
+</body>
+</html>
+
+nebulaONE logoPowered by cloudforce
